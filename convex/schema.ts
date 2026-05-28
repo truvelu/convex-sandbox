@@ -16,11 +16,13 @@ export default defineSchema({
   })
     .index("byThreadId", ["threadId"])
     .index("bySandboxId", ["sandboxId"]),
-  files: defineTable({
+  directories: defineTable({
     sandboxId: v.id("sandboxes"),
-    path: v.string(),
-    storageId: v.id("_storage"),
+    name: v.string(),
+    extension: v.union(v.string(), v.null()),
+    parentId: v.union(v.id("directories"), v.null()),
+    storageId: v.union(v.id("_storage"), v.null()),
   })
     .index("bySandboxId", ["sandboxId"])
-    .index("bySandboxIdAndPath", ["sandboxId", "path"]),
+    .index("byParentId", ["parentId"]),
 });

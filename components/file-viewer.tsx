@@ -32,14 +32,14 @@ function useFileContent(url: string | null | undefined) {
   return { content, loading };
 }
 
-export function FileViewer({ fileId }: { fileId: Id<"files"> | null }) {
+export function FileViewer({ nodeId }: { nodeId: Id<"directories"> | null }) {
   const url = useQuery(
-    api.file.getContentUrl,
-    fileId ? { id: fileId } : "skip"
+    api.directory.getContentUrl,
+    nodeId ? { id: nodeId } : "skip"
   );
   const { content, loading } = useFileContent(url);
 
-  if (!fileId) {
+  if (!nodeId) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 text-muted-foreground/40">
         <File className="size-10" strokeWidth={1} />
