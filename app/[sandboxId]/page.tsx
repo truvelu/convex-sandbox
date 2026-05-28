@@ -33,14 +33,15 @@ export default function SandboxPage({
   const typedSandboxId = sandboxId as Id<"sandboxes">;
 
   const sandbox = useQuery(api.sandbox.get, { id: typedSandboxId });
-  const files = useQuery(api.file.listBySandbox, {
+  const nodes = useQuery(api.directory.listBySandbox, {
     sandboxId: typedSandboxId,
   });
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [agentOpen, setAgentOpen] = useState(true);
 
-  const selectedFile = files?.find((f) => f.path === selectedPath) ?? null;
+  const selectedFile =
+    nodes?.find((n) => !n.isDirectory && n.path === selectedPath) ?? null;
 
   return (
     <div className="h-dvh overflow-hidden">
@@ -70,7 +71,12 @@ export default function SandboxPage({
 
             <ScrollArea className="flex-1">
               <FileTree
-                paths={files?.map((f) => f.path) ?? []}
+                entries={
+                  nodes?.map((n) => ({
+                    path: n.path,
+                    isDirectory: n.isDirectory,
+                  })) ?? []
+                }
                 selectedPath={selectedPath}
                 onSelect={setSelectedPath}
               />
@@ -114,7 +120,7 @@ export default function SandboxPage({
                 </div>
 
                 <div className="flex-1 overflow-hidden">
-                  <FileViewer fileId={selectedFile?._id ?? null} />
+                  <FileViewer nodeId={selectedFile?._id ?? null} />
                 </div>
               </div>
             </Panel>

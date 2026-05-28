@@ -40,14 +40,15 @@ export const remove = mutation({
     for (const session of sessions) {
       await ctx.db.delete(session._id);
     }
-    // Delete child files and their storage objects
-    const files = await ctx.db
-      .query("files")
+    const nodes = await ctx.db
+      .query("directories")
       .withIndex("bySandboxId", (q) => q.eq("sandboxId", args.id))
       .collect();
-    for (const file of files) {
-      await ctx.storage.delete(file.storageId);
-      await ctx.db.delete(file._id);
+    for (const node of nodes) {
+      if (node.storageId) {
+        await ctx.storage.delete(node.storageId);
+      }
+      await ctx.db.delete(node._id);
     }
     // Delete agent thread mappings
     const threads = await ctx.db

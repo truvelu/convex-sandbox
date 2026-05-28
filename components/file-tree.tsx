@@ -8,13 +8,21 @@ interface TreeNode {
   name: string;
   path: string;
   children: TreeNode[];
+  isDirectory: boolean;
 }
 
-function buildTree(paths: string[]): TreeNode[] {
-  const root: TreeNode = { name: "", path: "", children: [] };
+function buildTree(
+  entries: { path: string; isDirectory: boolean }[]
+): TreeNode[] {
+  const root: TreeNode = {
+    name: "",
+    path: "",
+    children: [],
+    isDirectory: true,
+  };
 
-  for (const path of paths) {
-    const parts = path.split("/").filter(Boolean);
+  for (const entry of entries) {
+    const parts = entry.path.split("/").filter(Boolean);
     let current = root;
 
     for (let i = 0; i < parts.length; i++) {
@@ -22,8 +30,16 @@ function buildTree(paths: string[]): TreeNode[] {
       const partPath = "/" + parts.slice(0, i + 1).join("/");
       let child = current.children.find((c) => c.name === part);
       if (!child) {
-        child = { name: part, path: partPath, children: [] };
+        child = {
+          name: part,
+          path: partPath,
+          children: [],
+          isDirectory: false,
+        };
         current.children.push(child);
+      }
+      if (i === parts.length - 1) {
+        child.isDirectory = entry.isDirectory;
       }
       current = child;
     }
@@ -33,8 +49,8 @@ function buildTree(paths: string[]): TreeNode[] {
     return nodes
       .map((n) => ({ ...n, children: sortNodes(n.children) }))
       .sort((a, b) => {
-        const aIsDir = a.children.length > 0 ? 0 : 1;
-        const bIsDir = b.children.length > 0 ? 0 : 1;
+        const aIsDir = a.isDirectory || a.children.length > 0 ? 0 : 1;
+        const bIsDir = b.isDirectory || b.children.length > 0 ? 0 : 1;
         if (aIsDir !== bIsDir) return aIsDir - bIsDir;
         return a.name.localeCompare(b.name);
       });
@@ -55,7 +71,7 @@ function TreeItem({
   onSelect: (path: string) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const isFolder = node.children.length > 0;
+  const isFolder = node.isDirectory || node.children.length > 0;
   const isSelected = !isFolder && node.path === selectedPath;
 
   return (
@@ -113,15 +129,15 @@ function TreeItem({
 }
 
 export function FileTree({
-  paths,
+  entries,
   selectedPath,
   onSelect,
 }: {
-  paths: string[];
+  entries: { path: string; isDirectory: boolean }[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
 }) {
-  const tree = buildTree(paths);
+  const tree = buildTree(entries);
 
   if (tree.length === 0) {
     return (

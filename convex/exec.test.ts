@@ -33,12 +33,23 @@ async function seedFile(
     const blob = new Blob([content], { type: "text/plain" });
     return await ctx.storage.store(blob);
   });
-  const fileId = await t.mutation(api.file.create, {
+  const fileId = await t.mutation(api.directory.createFile, {
     sandboxId,
     path,
     storageId,
   });
   return { fileId, storageId };
+}
+
+async function listFiles(
+  t: ReturnType<typeof convexTest>,
+  sandboxId: Id<"sandboxes">
+) {
+  const nodes = await t.query(api.directory.listBySandbox, { sandboxId });
+  return nodes.filter(
+    (n): n is (typeof nodes)[number] & { storageId: Id<"_storage"> } =>
+      !n.isDirectory && n.storageId !== null
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -212,6 +223,60 @@ describe("exec — CWD tracking", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Directory persistence (unified tree)
+// ---------------------------------------------------------------------------
+describe("exec — directories", () => {
+  test("mkdir persists empty folders in the tree", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: "mkdir -p /home/user/files",
+    });
+
+    const nodes = await t.query(api.directory.listBySandbox, { sandboxId });
+    const dirs = nodes.filter((n) => n.isDirectory).map((n) => n.path).sort();
+    expect(dirs).toEqual(["/home", "/home/user", "/home/user/files"]);
+  });
+
+  test("mkdir folders survive the next exec", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: "mkdir -p /home/user/project",
+    });
+
+    const result = await t.action(api.exec.exec, {
+      sessionId,
+      command: "test -d /home/user/project && echo exists",
+    });
+
+    expect(result.stdout).toContain("exists");
+  });
+
+  test("file nodes store name and extension separately", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: 'echo "hi" > /home/user/readme.md',
+    });
+
+    const nodes = await t.query(api.directory.listBySandbox, { sandboxId });
+    const file = nodes.find((n) => n.path === "/home/user/readme.md");
+    expect(file).toMatchObject({
+      name: "readme",
+      extension: "md",
+      isDirectory: false,
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
 // File creation via commands
 // ---------------------------------------------------------------------------
 describe("exec — file creation", () => {
@@ -224,7 +289,7 @@ describe("exec — file creation", () => {
       command: 'echo "hello world" > /home/user/test.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
     expect(files[0].path).toBe("/home/user/test.txt");
   });
@@ -238,7 +303,7 @@ describe("exec — file creation", () => {
       command: 'echo "stored content" > /home/user/output.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const content = await t.run(async (ctx) => {
       const blob = await ctx.storage.get(files[0].storageId);
       return blob ? await blob.text() : null;
@@ -256,7 +321,7 @@ describe("exec — file creation", () => {
         'echo "a" > /home/user/a.txt && echo "b" > /home/user/b.txt && echo "c" > /home/user/c.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(3);
     const paths = files.map((f) => f.path).sort();
     expect(paths).toEqual([
@@ -281,7 +346,7 @@ describe("exec — file modification", () => {
       command: 'echo "modified" > /home/user/existing.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
 
     const content = await t.run(async (ctx) => {
@@ -301,7 +366,7 @@ describe("exec — file modification", () => {
       command: 'echo "line2" >> /home/user/log.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
 
     const content = await t.run(async (ctx) => {
@@ -327,7 +392,7 @@ describe("exec — file deletion", () => {
       command: "rm /home/user/doomed.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(0);
   });
 });
@@ -346,7 +411,7 @@ describe("exec — file move", () => {
       command: "mv /home/user/src.txt /home/user/dest.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const paths = files.map((f) => f.path);
     expect(paths).not.toContain("/home/user/src.txt");
     expect(paths).toContain("/home/user/dest.txt");
@@ -362,7 +427,7 @@ describe("exec — file move", () => {
       command: "mv /home/user/orig.txt /home/user/moved.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const movedFile = files.find((f) => f.path === "/home/user/moved.txt");
     expect(movedFile).toBeDefined();
 
@@ -388,7 +453,7 @@ describe("exec — file copy", () => {
       command: "cp /home/user/original.txt /home/user/copy.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const paths = files.map((f) => f.path);
     expect(paths).toContain("/home/user/original.txt");
     expect(paths).toContain("/home/user/copy.txt");
@@ -404,7 +469,7 @@ describe("exec — file copy", () => {
       command: "cp /home/user/source.txt /home/user/clone.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const clone = files.find((f) => f.path === "/home/user/clone.txt");
     expect(clone).toBeDefined();
 
@@ -467,7 +532,7 @@ describe("exec — storage verification", () => {
       command: 'echo "blob check" > /home/user/blob.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
 
     // Verify the storageId points to a real blob with correct content
@@ -489,7 +554,7 @@ describe("exec — storage verification", () => {
       command: 'echo "sys table" > /home/user/sys.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const metadata = await t.run(async (ctx) => {
       return await ctx.db.system.get(files[0].storageId);
     });
@@ -507,7 +572,7 @@ describe("exec — storage verification", () => {
         'echo "aaa" > /home/user/a.txt && echo "bbb" > /home/user/b.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(2);
     expect(files[0].storageId).not.toBe(files[1].storageId);
   });
@@ -527,7 +592,7 @@ describe("exec — storage verification", () => {
       command: 'echo "v2" > /home/user/evolve.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
     // New storageId should differ from the original seed
     expect(files[0].storageId).not.toBe(originalStorageId);
@@ -540,7 +605,7 @@ describe("exec — storage verification", () => {
     expect(newContent).toContain("v2");
   });
 
-  test("old blob still exists in storage after overwrite (storage is append-only)", async () => {
+  test("overwrite deletes the previous storage blob", async () => {
     const t = convexTest(schema, modules);
     const { sandboxId, sessionId } = await setupSession(t);
     const { storageId: originalStorageId } = await seedFile(
@@ -555,17 +620,15 @@ describe("exec — storage verification", () => {
       command: 'echo "new content" > /home/user/keep-old.txt',
     });
 
-    // The old blob should still be retrievable (exec doesn't delete old blobs)
     const oldContent = await t.run(async (ctx) => {
       const blob = await ctx.storage.get(originalStorageId);
       if (!blob) return null;
       return await blob.text();
     });
-    expect(oldContent).not.toBeNull();
-    expect(oldContent).toContain("original content");
+    expect(oldContent).toBeNull();
   });
 
-  test("deleting a file removes DB entry but blob remains in storage", async () => {
+  test("deleting a file removes the node and its storage blob", async () => {
     const t = convexTest(schema, modules);
     const { sandboxId, sessionId } = await setupSession(t);
     const { storageId } = await seedFile(
@@ -580,18 +643,15 @@ describe("exec — storage verification", () => {
       command: "rm /home/user/orphan-blob.txt",
     });
 
-    // DB entry is gone
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(0);
 
-    // But the blob is still in storage (exec only calls file.remove, not storage.delete)
     const orphanedContent = await t.run(async (ctx) => {
       const blob = await ctx.storage.get(storageId);
       if (!blob) return null;
       return await blob.text();
     });
-    expect(orphanedContent).not.toBeNull();
-    expect(orphanedContent).toContain("I will be orphaned");
+    expect(orphanedContent).toBeNull();
   });
 
   test("appending to a file creates a new blob (not in-place mutation)", async () => {
@@ -609,7 +669,7 @@ describe("exec — storage verification", () => {
       command: 'echo "line2" >> /home/user/append-target.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
 
     // Append produces a new storageId
@@ -623,13 +683,11 @@ describe("exec — storage verification", () => {
     expect(content).toContain("line1");
     expect(content).toContain("line2");
 
-    // Old blob still has only original content
     const oldContent = await t.run(async (ctx) => {
       const blob = await ctx.storage.get(originalStorageId);
       return blob ? await blob.text() : null;
     });
-    expect(oldContent).toBe("line1\n");
-    expect(oldContent).not.toContain("line2");
+    expect(oldContent).toBeNull();
   });
 
   test("mv creates a new blob for dest (content round-trips through storage)", async () => {
@@ -642,7 +700,7 @@ describe("exec — storage verification", () => {
       command: "mv /home/user/mv-src.txt /home/user/mv-dest.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const dest = files.find((f) => f.path === "/home/user/mv-dest.txt");
     expect(dest).toBeDefined();
 
@@ -671,7 +729,7 @@ describe("exec — storage verification", () => {
       command: "cp /home/user/cp-src.txt /home/user/cp-dest.txt",
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const src = files.find((f) => f.path === "/home/user/cp-src.txt");
     const dest = files.find((f) => f.path === "/home/user/cp-dest.txt");
     expect(src).toBeDefined();
@@ -709,7 +767,7 @@ describe("exec — edge cases", () => {
         'echo "temp" > /home/user/temp.txt && rm /home/user/temp.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(0);
   });
 
@@ -724,7 +782,7 @@ describe("exec — edge cases", () => {
         'rm /home/user/reborn.txt && echo "new" > /home/user/reborn.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     const reborn = files.find((f) => f.path === "/home/user/reborn.txt");
     expect(reborn).toBeDefined();
 
@@ -745,7 +803,7 @@ describe("exec — edge cases", () => {
         'echo "first" > /home/user/multi.txt && echo "second" > /home/user/multi.txt && echo "third" > /home/user/multi.txt',
     });
 
-    const files = await t.query(api.file.listBySandbox, { sandboxId });
+    const files = await listFiles(t, sandboxId);
     expect(files).toHaveLength(1);
 
     const content = await t.run(async (ctx) => {
