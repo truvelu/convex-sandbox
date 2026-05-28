@@ -10,6 +10,7 @@
 
 import type * as agent from "../agent.js";
 import type * as agentQueries from "../agentQueries.js";
+import type * as directory from "../directory.js";
 import type * as exec from "../exec.js";
 import type * as file from "../file.js";
 import type * as run from "../run.js";
@@ -25,6 +26,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   agent: typeof agent;
   agentQueries: typeof agentQueries;
+  directory: typeof directory;
   exec: typeof exec;
   file: typeof file;
   run: typeof run;

@@ -49,6 +49,13 @@ export const remove = mutation({
       await ctx.storage.delete(file.storageId);
       await ctx.db.delete(file._id);
     }
+    const directories = await ctx.db
+      .query("directories")
+      .withIndex("bySandboxId", (q) => q.eq("sandboxId", args.id))
+      .collect();
+    for (const directory of directories) {
+      await ctx.db.delete(directory._id);
+    }
     // Delete agent thread mappings
     const threads = await ctx.db
       .query("agentThreads")

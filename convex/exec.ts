@@ -6,6 +6,7 @@ import { Bash } from "just-bash";
 import type { InitialFiles, IFileSystem } from "just-bash";
 import { api } from "./_generated/api";
 import { Doc } from "./_generated/dataModel";
+import { pathAncestors } from "./directory";
 
 export const exec = action({
   args: {
@@ -36,6 +37,13 @@ export const exec = action({
       }
     );
 
+    const directories: Doc<"directories">[] = await ctx.runQuery(
+      api.directory.listBySandbox,
+      {
+        sandboxId: session.sandboxId,
+      }
+    );
+
     // Lazy callbacks — content is only fetched from storage when accessed.
     // defenseInDepth is disabled because the sandbox blocks globals that
     // Node's TLS layer needs for HTTPS fetches inside callbacks.
@@ -55,10 +63,24 @@ export const exec = action({
       defenseInDepth: false,
     });
 
+    const fs = bash.fs;
+
+    // Restore persisted empty directories into the in-memory filesystem.
+    const sortedDirPaths = directories
+      .map((d) => d.path)
+      .sort((a, b) => a.length - b.length);
+    for (const dirPath of sortedDirPaths) {
+      try {
+        await fs.mkdir(dirPath, { recursive: true });
+      } catch {
+        // Parent may already exist from a file path or prior mkdir.
+      }
+    }
+
     // Track filesystem writes by intercepting mutating methods.
     const writtenPaths = new Set<string>();
     const deletedPaths = new Set<string>();
-    const fs = bash.fs;
+    const createdDirs = new Set<string>();
 
     const origWriteFile = fs.writeFile.bind(fs);
     fs.writeFile = async (...fsArgs: Parameters<IFileSystem["writeFile"]>) => {
@@ -81,8 +103,19 @@ export const exec = action({
     const origRm = fs.rm.bind(fs);
     fs.rm = async (...fsArgs: Parameters<IFileSystem["rm"]>) => {
       const path = fs.resolvePath(bash.getCwd(), fsArgs[0]);
+      const options = fsArgs[1];
+      const recursive =
+        typeof options === "object" && options !== null && options.recursive;
       deletedPaths.add(path);
       writtenPaths.delete(path);
+      for (const dirPath of createdDirs) {
+        if (
+          dirPath === path ||
+          (recursive && dirPath.startsWith(`${path}/`))
+        ) {
+          createdDirs.delete(dirPath);
+        }
+      }
       return origRm(...fsArgs);
     };
 
@@ -103,6 +136,20 @@ export const exec = action({
       writtenPaths.add(dest);
       deletedPaths.delete(dest);
       return origCp(...fsArgs);
+    };
+
+    const origMkdir = fs.mkdir.bind(fs);
+    fs.mkdir = async (...fsArgs: Parameters<IFileSystem["mkdir"]>) => {
+      await origMkdir(...fsArgs);
+      const resolved = fs.resolvePath(bash.getCwd(), fsArgs[0]);
+      const options = fsArgs[1];
+      const recursive =
+        typeof options === "object" && options !== null && options.recursive;
+      const pathsToTrack = recursive ? pathAncestors(resolved) : [resolved];
+      for (const dirPath of pathsToTrack) {
+        createdDirs.add(dirPath);
+      }
+      return;
     };
 
     // Execute the command, appending a hidden pwd to capture the final cwd.
@@ -154,6 +201,24 @@ export const exec = action({
           id: file._id,
         });
       }
+      const isKnownDir = directories.some((d) => d.path === path);
+      if (isKnownDir || createdDirs.has(path)) {
+        await ctx.runMutation(api.directory.removeByPath, {
+          sandboxId: session.sandboxId,
+          path,
+          recursive: true,
+        });
+      }
+    }
+
+    // Persist new directories
+    const knownDirPaths = new Set(directories.map((d) => d.path));
+    for (const dirPath of createdDirs) {
+      if (knownDirPaths.has(dirPath)) continue;
+      await ctx.runMutation(api.directory.create, {
+        sandboxId: session.sandboxId,
+        path: dirPath,
+      });
     }
 
     // Persist cwd if it changed
