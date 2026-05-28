@@ -8,12 +8,22 @@ interface TreeNode {
   name: string;
   path: string;
   children: TreeNode[];
+  isDirectory: boolean;
 }
 
-function buildTree(paths: string[]): TreeNode[] {
-  const root: TreeNode = { name: "", path: "", children: [] };
+function buildTree(
+  filePaths: string[],
+  directoryPaths: string[]
+): TreeNode[] {
+  const root: TreeNode = {
+    name: "",
+    path: "",
+    children: [],
+    isDirectory: true,
+  };
+  const emptyDirs = new Set(directoryPaths);
 
-  for (const path of paths) {
+  const addPath = (path: string, markAsDirectory: boolean) => {
     const parts = path.split("/").filter(Boolean);
     let current = root;
 
@@ -22,11 +32,29 @@ function buildTree(paths: string[]): TreeNode[] {
       const partPath = "/" + parts.slice(0, i + 1).join("/");
       let child = current.children.find((c) => c.name === part);
       if (!child) {
-        child = { name: part, path: partPath, children: [] };
+        child = {
+          name: part,
+          path: partPath,
+          children: [],
+          isDirectory: false,
+        };
         current.children.push(child);
+      }
+      if (markAsDirectory && i === parts.length - 1) {
+        child.isDirectory = true;
+      }
+      if (emptyDirs.has(partPath)) {
+        child.isDirectory = true;
       }
       current = child;
     }
+  };
+
+  for (const path of filePaths) {
+    addPath(path, false);
+  }
+  for (const path of directoryPaths) {
+    addPath(path, true);
   }
 
   const sortNodes = (nodes: TreeNode[]): TreeNode[] => {
@@ -55,7 +83,7 @@ function TreeItem({
   onSelect: (path: string) => void;
 }) {
   const [open, setOpen] = useState(true);
-  const isFolder = node.children.length > 0;
+  const isFolder = node.isDirectory || node.children.length > 0;
   const isSelected = !isFolder && node.path === selectedPath;
 
   return (
@@ -113,15 +141,17 @@ function TreeItem({
 }
 
 export function FileTree({
-  paths,
+  filePaths,
+  directoryPaths = [],
   selectedPath,
   onSelect,
 }: {
-  paths: string[];
+  filePaths: string[];
+  directoryPaths?: string[];
   selectedPath: string | null;
   onSelect: (path: string) => void;
 }) {
-  const tree = buildTree(paths);
+  const tree = buildTree(filePaths, directoryPaths);
 
   if (tree.length === 0) {
     return (

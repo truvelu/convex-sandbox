@@ -36,6 +36,9 @@ export default function SandboxPage({
   const files = useQuery(api.file.listBySandbox, {
     sandboxId: typedSandboxId,
   });
+  const directories = useQuery(api.directory.listBySandbox, {
+    sandboxId: typedSandboxId,
+  });
 
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const [agentOpen, setAgentOpen] = useState(true);
@@ -70,7 +73,8 @@ export default function SandboxPage({
 
             <ScrollArea className="flex-1">
               <FileTree
-                paths={files?.map((f) => f.path) ?? []}
+                filePaths={files?.map((f) => f.path) ?? []}
+                directoryPaths={directories?.map((d) => d.path) ?? []}
                 selectedPath={selectedPath}
                 onSelect={setSelectedPath}
               />

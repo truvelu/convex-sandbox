@@ -23,4 +23,10 @@ export default defineSchema({
   })
     .index("bySandboxId", ["sandboxId"])
     .index("bySandboxIdAndPath", ["sandboxId", "path"]),
+  directories: defineTable({
+    sandboxId: v.id("sandboxes"),
+    path: v.string(),
+  })
+    .index("bySandboxId", ["sandboxId"])
+    .index("bySandboxIdAndPath", ["sandboxId", "path"]),
 });

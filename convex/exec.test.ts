@@ -212,6 +212,58 @@ describe("exec — CWD tracking", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Directory persistence
+// ---------------------------------------------------------------------------
+describe("exec — directories", () => {
+  test("mkdir persists empty directories to the database", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: "mkdir -p /home/user/files",
+    });
+
+    const dirs = await t.query(api.directory.listBySandbox, { sandboxId });
+    const paths = dirs.map((d) => d.path).sort();
+    expect(paths).toEqual(["/home", "/home/user", "/home/user/files"]);
+  });
+
+  test("persisted directories survive the next exec", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: "mkdir -p /home/user/project",
+    });
+
+    const result = await t.action(api.exec.exec, {
+      sessionId,
+      command: "test -d /home/user/project && echo exists",
+    });
+
+    expect(result.stdout).toContain("exists");
+
+    const dirs = await t.query(api.directory.listBySandbox, { sandboxId });
+    expect(dirs.some((d) => d.path === "/home/user/project")).toBe(true);
+  });
+
+  test("rmdir removes persisted directory entries", async () => {
+    const t = convexTest(schema, modules);
+    const { sandboxId, sessionId } = await setupSession(t);
+
+    await t.action(api.exec.exec, {
+      sessionId,
+      command: "mkdir /home/user/empty && rmdir /home/user/empty",
+    });
+
+    const dirs = await t.query(api.directory.listBySandbox, { sandboxId });
+    expect(dirs.some((d) => d.path === "/home/user/empty")).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // File creation via commands
 // ---------------------------------------------------------------------------
 describe("exec — file creation", () => {
